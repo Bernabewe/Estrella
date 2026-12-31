@@ -11,12 +11,27 @@
 <header class="topbar">
   <h1 class="logo">⭐ Estrella</h1>
   <span class="logo-sub">Marcador de partida · 8 rondas</span>
+  <div id="connBadge" class="conn-badge hidden"></div>
 </header>
 
 <main>
   <!-- CONFIGURACIÓN DE JUGADORES -->
   <section id="viewSetup" class="view">
-    <div class="panel">
+    <div class="panel" id="multiPanel">
+      <h2>📱 Varios teléfonos</h2>
+      <p class="hint">Crea una sala y comparte el código o el enlace. Cada jugador entra desde su teléfono, elige su nombre y maneja solo sus puntos. Todos ven el marcador en vivo.</p>
+      <button id="btnCreateRoom" class="btn btn-gold btn-big" type="button">Crear sala y empezar</button>
+      <div class="join-row">
+        <input id="joinCode" type="text" maxlength="5" placeholder="CÓDIGO" autocomplete="off" autocapitalize="characters" aria-label="Código de la sala">
+        <button id="btnJoinRoom" class="btn btn-secondary" type="button">Unirme</button>
+      </div>
+      <p id="roomInfo" class="room-info hidden"></p>
+      <div class="btn-row hidden" id="roomActions">
+        <button id="btnCopyLink" class="btn btn-secondary" type="button">Copiar enlace de la sala</button>
+        <button id="btnLeaveRoom" class="btn btn-ghost" type="button">Salir de la sala</button>
+      </div>
+    </div>
+    <div class="panel" id="setupPanel">
       <h2>Jugadores</h2>
       <p class="hint">Agrega los nombres de quienes van a jugar. Quedan guardados en este teléfono.</p>
       <div id="playerInputs"></div>
@@ -30,6 +45,8 @@
 
   <!-- PARTIDA -->
   <section id="viewGame" class="view hidden">
+    <div id="claimPanel" class="panel hidden"></div>
+    <p id="roomBar" class="room-info hidden"></p>
     <div class="round-bar panel">
       <button id="btnPrevRound" class="round-nav" type="button" aria-label="Ronda anterior">←</button>
       <div class="round-info">
@@ -81,7 +98,8 @@
   </section>
 </main>
 
-<footer class="footer">⭐ Estrella · Los nombres y puntos se guardan en este teléfono</footer>
+<footer class="footer">⭐ Estrella · Los nombres y puntos se guardan en este teléfono · Salas entre teléfonos con código</footer>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
