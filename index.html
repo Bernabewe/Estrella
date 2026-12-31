@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Estrella ⭐ Marcador</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1 class="logo">⭐ Estrella</h1>
+  <span class="logo-sub">Marcador de partida · 8 rondas</span>
+</header>
+
+<main>
+  <!-- CONFIGURACIÓN DE JUGADORES -->
+  <section id="viewSetup" class="view">
+    <div class="panel">
+      <h2>Jugadores</h2>
+      <p class="hint">Agrega los nombres de quienes van a jugar. Quedan guardados en este teléfono.</p>
+      <div id="playerInputs"></div>
+      <div class="btn-row">
+        <button id="btnAddPlayer" class="btn btn-secondary" type="button">+ Agregar jugador</button>
+      </div>
+      <button id="btnStart" class="btn btn-primary btn-big" type="button">▶ Empezar partida</button>
+      <button id="btnResume" class="btn btn-gold btn-big hidden" type="button">Continuar partida guardada</button>
+    </div>
+  </section>
+
+  <!-- PARTIDA -->
+  <section id="viewGame" class="view hidden">
+    <div class="round-bar panel">
+      <button id="btnPrevRound" class="round-nav" type="button" aria-label="Ronda anterior">←</button>
+      <div class="round-info">
+        <div id="roundTitle" class="round-title">Ronda 1 de 8</div>
+        <div id="roundDots" class="round-dots"></div>
+      </div>
+      <button id="btnNextRound" class="round-nav" type="button" aria-label="Ronda siguiente">→</button>
+    </div>
+
+    <div class="panel amount-panel">
+      <div class="amount-label">Cantidad a sumar o restar</div>
+      <div id="amountChips" class="amount-chips"></div>
+      <div class="custom-amount">
+        <label for="customAmount">Otra cantidad:</label>
+        <input id="customAmount" type="number" inputmode="numeric" min="1" max="9999" placeholder="Ej. 15">
+      </div>
+    </div>
+
+    <div id="playerCards"></div>
+
+    <div class="btn-row">
+      <button id="btnUndo" class="btn btn-secondary" type="button">↩ Deshacer último cambio</button>
+    </div>
+
+    <div class="panel">
+      <h3>Tabla de rondas</h3>
+      <div class="table-wrap"><table id="scoreTable"></table></div>
+    </div>
+
+    <div class="btn-row">
+      <button id="btnFinish" class="btn btn-gold" type="button">🏆 Terminar y ver ganador</button>
+    </div>
+    <div class="btn-row">
+      <button id="btnResetScores" class="btn btn-secondary" type="button">Reiniciar puntos</button>
+      <button id="btnEditPlayers" class="btn btn-ghost" type="button">Editar jugadores</button>
+    </div>
+  </section>
+
+  <!-- RESULTADO FINAL -->
+  <section id="viewFinal" class="view hidden">
+    <div class="panel final-panel">
+      <div class="trophy">🏆</div>
+      <h2 id="winnerTitle"></h2>
+      <div id="podium"></div>
+      <button id="btnPlayAgain" class="btn btn-primary btn-big" type="button">🔀 Otra partida con los mismos jugadores</button>
+      <button id="btnBackToGame" class="btn btn-secondary btn-big" type="button">Volver al marcador</button>
+      <button id="btnFinalEdit" class="btn btn-ghost btn-big" type="button">Editar jugadores</button>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">⭐ Estrella · Los nombres y puntos se guardan en este teléfono</footer>
+<script src="app.js"></script>
+</body>
+</html>
