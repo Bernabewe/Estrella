@@ -31,9 +31,9 @@ try {
 } catch (e) { /* sin borrador */ }
 
 // Entrada de cada jugador en su tarjeta: número escrito y signo elegido (+ suma / − resta)
-const inputs = {}; // índice -> {value: string, sign: 1|-1}
+const inputs = {}; // índice -> {value: string}
 function inputOf(i) {
-  if (!inputs[i]) inputs[i] = { value: '', sign: 1 };
+  if (!inputs[i]) inputs[i] = { value: '' };
   return inputs[i];
 }
 
@@ -120,11 +120,11 @@ function leaderIndex() {
   return tie ? -1 : best;
 }
 
-function applyPoints(i) {
+function applyPoints(i, sign) {
   const inp = inputOf(i);
   const amount = Number(inp.value);
-  if (!inp.value.trim() || !Number.isFinite(amount) || amount === 0) return;
-  const delta = inp.sign * Math.abs(amount);
+  if (!inp.value.trim() || !Number.isFinite(amount)) return;
+  const delta = sign * Math.abs(amount);
   state.players[i].scores[state.round] += delta;
   state.history.push({ player: i, round: state.round, delta });
   inp.value = '';
@@ -183,31 +183,30 @@ function renderGame() {
       '</div>' +
       '<div class="player-round">Esta ronda: <strong>' + p.scores[state.round] + '</strong></div>' +
       '<div class="entry-row">' +
-        '<div class="sign-toggle" role="group" aria-label="Suma o resta">' +
-          '<button type="button" class="btn btn-sign btn-plus' + (inp.sign === 1 ? ' selected' : '') + '" aria-label="Sumar">+</button>' +
-          '<button type="button" class="btn btn-sign btn-minus' + (inp.sign === -1 ? ' selected' : '') + '" aria-label="Restar">−</button>' +
-        '</div>' +
-        '<input type="number" inputmode="numeric" class="points-input" placeholder="Puntos" value="' + escapeHtml(inp.value) + '">' +
-        '<button type="button" class="btn btn-apply">Registrar</button>' +
+        '<input type="number" inputmode="numeric" class="points-input" placeholder="Escribe los puntos" value="' + escapeHtml(inp.value) + '">' +
+      '</div>' +
+      '<div class="score-btns">' +
+        '<button type="button" class="score-btn minus" aria-label="Restar" ' + (inp.value.trim() ? '' : 'disabled') + '>− Restar</button>' +
+        '<button type="button" class="score-btn plus" aria-label="Sumar" ' + (inp.value.trim() ? '' : 'disabled') + '>+ Sumar</button>' +
       '</div>' +
       '<button type="button" class="btn btn-undo" ' + (hasMoves ? '' : 'disabled') + '>↩ Regresar último movimiento</button>';
 
     const inputEl = card.querySelector('.points-input');
-    inputEl.addEventListener('input', (e) => { inp.value = e.target.value; });
-    inputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPoints(i); });
-    card.querySelector('.btn-plus').addEventListener('click', () => { inp.sign = 1; renderGame(); refocus(i); });
-    card.querySelector('.btn-minus').addEventListener('click', () => { inp.sign = -1; renderGame(); refocus(i); });
-    card.querySelector('.btn-apply').addEventListener('click', () => applyPoints(i));
+    const plusBtn = card.querySelector('.score-btn.plus');
+    const minusBtn = card.querySelector('.score-btn.minus');
+    inputEl.addEventListener('input', (e) => {
+      inp.value = e.target.value;
+      const hasValue = inp.value.trim() !== '' && Number.isFinite(Number(inp.value));
+      plusBtn.disabled = !hasValue;
+      minusBtn.disabled = !hasValue;
+    });
+    plusBtn.addEventListener('click', () => applyPoints(i, 1));
+    minusBtn.addEventListener('click', () => applyPoints(i, -1));
     card.querySelector('.btn-undo').addEventListener('click', () => undoPlayer(i));
     list.appendChild(card);
   });
 
   renderTable(leader);
-}
-
-function refocus(i) {
-  const els = document.querySelectorAll('.points-input');
-  if (els[i]) els[i].focus();
 }
 
 function renderTable(leader) {

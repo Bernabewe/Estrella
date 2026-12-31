@@ -108,3 +108,16 @@ th{color:var(--gold); font-weight:900}
 }
 footer{text-align:center; color:var(--muted); font-weight:700; padding:18px 0 4px}
 @media(prefers-reduced-motion:reduce){*{animation:none !important; transition:none !important}}
+
+/* Botones grandes de sumar/restar por jugador */
+.score-btns{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px}
+.score-btn{
+  border:0; border-radius:20px; padding:22px 8px; font:inherit; cursor:pointer;
+  font-size:clamp(24px,7vw,32px); font-weight:900; color:#fff; box-shadow:0 10px 22px rgba(0,0,0,.4);
+  transition:transform .1s ease, opacity .15s ease;
+}
+.score-btn:active{transform:scale(.96)}
+.score-btn.minus{background:linear-gradient(160deg,#f87171,#b91c1c)}
+.score-btn.plus{background:linear-gradient(160deg,#4ade80,#15803d)}
+.score-btn:disabled{opacity:.3; cursor:default; box-shadow:none}
+.entry-row .points-input{width:100%}
