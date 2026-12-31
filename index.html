@@ -2,104 +2,76 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0f172a">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Estrella ⭐ Marcador</title>
+<meta name="description" content="Marcador de puntos para partidas de 8 rondas. Nombres y puntos se guardan en tu teléfono.">
 <link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⭐</text></svg>">
 </head>
 <body>
 <header class="topbar">
-  <h1 class="logo">⭐ Estrella</h1>
-  <span class="logo-sub">Marcador de partida · 8 rondas</span>
-  <div id="connBadge" class="conn-badge hidden"></div>
+  <h1>Estrella <span class="star">⭐</span></h1>
+  <p class="subtitle">Marcador de 8 rondas</p>
 </header>
 
 <main>
-  <!-- CONFIGURACIÓN DE JUGADORES -->
+  <!-- Pantalla: jugadores -->
   <section id="viewSetup" class="view">
-    <div class="panel" id="multiPanel">
-      <h2>📱 Varios teléfonos</h2>
-      <p class="hint">Crea una sala y comparte el código o el enlace. Cada jugador entra desde su teléfono, elige su nombre y maneja solo sus puntos. Todos ven el marcador en vivo.</p>
-      <button id="btnCreateRoom" class="btn btn-gold btn-big" type="button">Crear sala y empezar</button>
-      <div class="join-row">
-        <input id="joinCode" type="text" maxlength="5" placeholder="CÓDIGO" autocomplete="off" autocapitalize="characters" aria-label="Código de la sala">
-        <button id="btnJoinRoom" class="btn btn-secondary" type="button">Unirme</button>
-      </div>
-      <p id="roomInfo" class="room-info hidden"></p>
-      <div class="btn-row hidden" id="roomActions">
-        <button id="btnCopyLink" class="btn btn-secondary" type="button">Copiar enlace de la sala</button>
-        <button id="btnLeaveRoom" class="btn btn-ghost" type="button">Salir de la sala</button>
-      </div>
-    </div>
-    <div class="panel" id="setupPanel">
+    <div class="card">
       <h2>Jugadores</h2>
-      <p class="hint">Agrega los nombres de quienes van a jugar. Quedan guardados en este teléfono.</p>
-      <div id="playerInputs"></div>
-      <div class="btn-row">
-        <button id="btnAddPlayer" class="btn btn-secondary" type="button">+ Agregar jugador</button>
-      </div>
-      <button id="btnStart" class="btn btn-primary btn-big" type="button">▶ Empezar partida</button>
-      <button id="btnResume" class="btn btn-gold btn-big hidden" type="button">Continuar partida guardada</button>
+      <p class="hint">Escribe los nombres. Se quedan guardados en este teléfono.</p>
+      <div id="setupList"></div>
+      <button id="btnAddPlayer" class="btn btn-ghost btn-big" type="button">+ Agregar jugador</button>
+      <button id="btnStart" class="btn btn-primary btn-big" type="button">Empezar partida ▶</button>
+      <p id="setupError" class="error" hidden></p>
     </div>
   </section>
 
-  <!-- PARTIDA -->
-  <section id="viewGame" class="view hidden">
-    <div id="claimPanel" class="panel hidden"></div>
-    <p id="roomBar" class="room-info hidden"></p>
-    <div class="round-bar panel">
-      <button id="btnPrevRound" class="round-nav" type="button" aria-label="Ronda anterior">←</button>
+  <!-- Pantalla: partida -->
+  <section id="viewGame" class="view" hidden>
+    <div class="card round-card">
+      <button id="btnPrevRound" class="btn btn-round" type="button" aria-label="Ronda anterior">◀</button>
       <div class="round-info">
-        <div id="roundTitle" class="round-title">Ronda 1 de 8</div>
+        <div id="roundLabel" class="round-label">Ronda 1 de 8</div>
         <div id="roundDots" class="round-dots"></div>
       </div>
-      <button id="btnNextRound" class="round-nav" type="button" aria-label="Ronda siguiente">→</button>
+      <button id="btnNextRound" class="btn btn-round" type="button" aria-label="Ronda siguiente">▶</button>
     </div>
 
-    <div class="panel amount-panel">
-      <div class="amount-label">Cantidad a sumar o restar</div>
-      <div id="amountChips" class="amount-chips"></div>
-      <div class="custom-amount">
-        <label for="customAmount">Otra cantidad:</label>
-        <input id="customAmount" type="number" inputmode="numeric" min="1" max="9999" placeholder="Ej. 15">
+    <div id="playersList"></div>
+
+    <div class="card">
+      <h3>Tablero de puntos</h3>
+      <p class="hint">Toca cualquier casilla para corregir los puntos de esa ronda.</p>
+      <div class="table-wrap">
+        <table id="scoreTable"></table>
       </div>
     </div>
 
-    <div id="playerCards"></div>
-
-    <div class="btn-row">
-      <button id="btnUndo" class="btn btn-secondary" type="button">↩ Deshacer último cambio</button>
-    </div>
-
-    <div class="panel">
-      <h3>Tabla de rondas</h3>
-      <div class="table-wrap"><table id="scoreTable"></table></div>
-    </div>
-
-    <div class="btn-row">
-      <button id="btnFinish" class="btn btn-gold" type="button">🏆 Terminar y ver ganador</button>
-    </div>
-    <div class="btn-row">
-      <button id="btnResetScores" class="btn btn-secondary" type="button">Reiniciar puntos</button>
+    <div class="actions">
+      <button id="btnFinish" class="btn btn-primary btn-big" type="button">Terminar partida 🏁</button>
+      <button id="btnReset" class="btn btn-ghost" type="button">Reiniciar puntos</button>
       <button id="btnEditPlayers" class="btn btn-ghost" type="button">Editar jugadores</button>
     </div>
   </section>
 
-  <!-- RESULTADO FINAL -->
-  <section id="viewFinal" class="view hidden">
-    <div class="panel final-panel">
+  <!-- Pantalla: resultado -->
+  <section id="viewFinish" class="view" hidden>
+    <div class="card finish-card">
       <div class="trophy">🏆</div>
-      <h2 id="winnerTitle"></h2>
+      <h2 id="winnerTitle">Ganador</h2>
       <div id="podium"></div>
-      <button id="btnPlayAgain" class="btn btn-primary btn-big" type="button">🔀 Otra partida con los mismos jugadores</button>
-      <button id="btnBackToGame" class="btn btn-secondary btn-big" type="button">Volver al marcador</button>
-      <button id="btnFinalEdit" class="btn btn-ghost btn-big" type="button">Editar jugadores</button>
+      <button id="btnPlayAgain" class="btn btn-primary btn-big" type="button">Jugar otra vez (mismos jugadores)</button>
+      <button id="btnBackToGame" class="btn btn-ghost btn-big" type="button">Volver a la partida</button>
+      <button id="btnNewPlayers" class="btn btn-ghost btn-big" type="button">Cambiar jugadores</button>
     </div>
   </section>
 </main>
 
-<footer class="footer">⭐ Estrella · Los nombres y puntos se guardan en este teléfono · Salas entre teléfonos con código</footer>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<footer>
+  <p>Todo se guarda en este teléfono (localStorage). Si cierras la página, al volver sigue tu partida.</p>
+</footer>
+
 <script src="app.js"></script>
 </body>
 </html>

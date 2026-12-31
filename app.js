@@ -1,487 +1,305 @@
 'use strict';
-/* Estrella — marcador de partida de 8 rondas.
-   - Un solo teléfono: todo local, guardado en localStorage.
-   - Varios teléfonos: sala con código (PeerJS/WebRTC, sin servidor propio).
-     El anfitrión guarda el estado y lo comparte en vivo; cada jugador
-     elige su nombre y solo puede mover sus propios puntos. */
 
 const ROUNDS = 8;
-const AMOUNTS = [1, 5, 10, 20, 50, 100];
+const MAX_PLAYERS = 12;
 const LS_KEY = 'estrella-partida-v1';
-const LS_ROOM = 'estrella-sala-v1';
-const LS_LOCAL = 'estrella-local-v1'; // preferencias de este teléfono: cantidad, borrador de nombres
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS_LOCAL = 'estrella-local-v1';
 
-let state = load() || {players: [], round: 0, history: [], started: false, finished: false};
-let setupNames = state.players.length ? state.players.map((p) => p.name) : ['', '', '', ''];
-let myAmount = 10;
+const $ = (id) => document.getElementById(id);
+
+function blankScores() { return Array(ROUNDS).fill(0); }
+function defaultState() {
+  return { players: [], round: 0, started: false, finished: false, history: [] };
+}
+
+let state = defaultState();
+try {
+  const saved = JSON.parse(localStorage.getItem(LS_KEY));
+  if (saved && Array.isArray(saved.players)) state = Object.assign(defaultState(), saved);
+} catch (e) { /* partida nueva */ }
+if (!Array.isArray(state.history)) state.history = [];
+state.players.forEach((p) => {
+  if (!Array.isArray(p.scores) || p.scores.length !== ROUNDS) p.scores = blankScores();
+});
+
+let setupNames = state.players.length ? state.players.map((p) => p.name) : ['', ''];
 try {
   const local = JSON.parse(localStorage.getItem(LS_LOCAL));
-  if (local && Number.isFinite(local.myAmount)) myAmount = local.myAmount;
-  if (local && Array.isArray(local.setupNames) && local.setupNames.length >= 2 && !state.players.length) setupNames = local.setupNames;
-} catch (e) { /* sin preferencias guardadas */ }
-function saveLocal() {
-  localStorage.setItem(LS_LOCAL, JSON.stringify({myAmount, setupNames}));
-}
-let myIndex = null; // jugador que soy en modo sala
+  if (local && Array.isArray(local.setupNames) && local.setupNames.length >= 2 && !state.players.length) {
+    setupNames = local.setupNames;
+  }
+} catch (e) { /* sin borrador */ }
 
-function load() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(LS_KEY));
-    if (raw && Array.isArray(raw.players)) return raw;
-  } catch (e) { /* empezar de cero */ }
-  return null;
+// Entrada de cada jugador en su tarjeta: número escrito y signo elegido (+ suma / − resta)
+const inputs = {}; // índice -> {value: string, sign: 1|-1}
+function inputOf(i) {
+  if (!inputs[i]) inputs[i] = { value: '', sign: 1 };
+  return inputs[i];
 }
+
 function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function saveLocal() { localStorage.setItem(LS_LOCAL, JSON.stringify({ setupNames })); }
+window.addEventListener('beforeunload', () => { save(); saveLocal(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { save(); saveLocal(); }
+});
+
 function show(viewId) {
-  ['viewSetup', 'viewGame', 'viewFinal'].forEach((v) => $(v).classList.toggle('hidden', v !== viewId));
-  window.scrollTo({top: 0});
+  ['viewSetup', 'viewGame', 'viewFinish'].forEach((id) => { $(id).hidden = id !== viewId; });
+  window.scrollTo(0, 0);
 }
-const total = (p) => p.scores.reduce((a, b) => a + b, 0);
-const fmt = (n) => (n > 0 ? '+' + n : String(n));
-const isHostLike = () => net.role !== 'guest';
-
-/* ================= Red: salas entre teléfonos ================= */
-const net = {role: 'solo', peer: null, conns: new Set(), hostConn: null, code: null};
-function setBadge(text) {
-  const b = $('connBadge');
-  b.textContent = text || '';
-  b.classList.toggle('hidden', !text);
-}
-const roomId = (code) => 'estrella-bernardo-' + code.toLowerCase();
-function makeCode() {
-  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  return Array.from({length: 5}, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-}
-function saveRoom() {
-  if (net.role === 'solo') localStorage.removeItem(LS_ROOM);
-  else localStorage.setItem(LS_ROOM, JSON.stringify({role: net.role, code: net.code, myIndex, myName: myIndex !== null && state.players[myIndex] ? state.players[myIndex].name : null}));
-}
-function broadcast() {
-  if (net.role !== 'host') return;
-  const msg = {type: 'state', state};
-  net.conns.forEach((c) => { try { c.send(msg); } catch (e) { /* conexión caída */ } });
-}
-function dispatch(action) {
-  if (net.role === 'guest') {
-    if (net.hostConn && net.hostConn.open) net.hostConn.send({type: 'action', action});
-    else alert('Sin conexión con la sala. Revisa tu internet o vuelve a unirte con el código.');
-    return;
-  }
-  applyAction(action, 'host');
-}
-function createRoom(existingCode) {
-  if (typeof Peer === 'undefined') { alert('No se pudo cargar la conexión entre teléfonos. Revisa tu internet.'); return; }
-  leaveRoom(false);
-  const code = existingCode || makeCode();
-  net.peer = new Peer(roomId(code));
-  net.role = 'host'; net.code = code;
-  setBadge('Creando sala…');
-  net.peer.on('open', () => {
-    saveRoom();
-    setBadge('Sala ' + code + ' · anfitrión');
-    renderRoomInfo();
-  });
-  net.peer.on('connection', (conn) => {
-    net.conns.add(conn);
-    conn.on('open', () => { conn.send({type: 'state', state}); renderRoomInfo(); });
-    conn.on('data', (data) => { if (data && data.type === 'action') applyAction(data.action, conn.peer); });
-    conn.on('close', () => { net.conns.delete(conn); renderRoomInfo(); });
-    conn.on('error', () => { net.conns.delete(conn); renderRoomInfo(); });
-  });
-  net.peer.on('error', (err) => {
-    if (err && err.type === 'unavailable-id' && !existingCode) { createRoom(); return; }
-    setBadge('Error de sala');
-    alert('No se pudo crear la sala. Inténtalo de nuevo.');
-  });
-  renderRoomInfo();
-}
-function joinRoom(code) {
-  code = String(code || '').trim().toUpperCase();
-  if (code.length !== 5) { alert('Escribe el código de 5 letras de la sala.'); return; }
-  if (typeof Peer === 'undefined') { alert('No se pudo cargar la conexión entre teléfonos. Revisa tu internet.'); return; }
-  leaveRoom(false);
-  net.peer = new Peer();
-  net.role = 'guest'; net.code = code;
-  setBadge('Conectando a ' + code + '…');
-  net.peer.on('open', () => {
-    const conn = net.peer.connect(roomId(code), {reliable: true});
-    net.hostConn = conn;
-    conn.on('open', () => {
-      saveRoom();
-      setBadge('Sala ' + code + ' · conectado');
-      renderRoomInfo();
-    });
-    conn.on('data', (data) => {
-      if (data && data.type === 'state') {
-        state = data.state;
-        save(); // copia local: si cierras la página, recuperas el marcador
-        restoreMyIndex();
-        if (state && state.started) {
-          if (state.finished) renderFinal(); else { renderGame(); show('viewGame'); }
-        } else show('viewSetup');
-        renderRoomInfo();
-      }
-    });
-    conn.on('close', () => setBadge('Sala ' + code + ' · desconectado'));
-    conn.on('error', () => setBadge('Sala ' + code + ' · sin conexión'));
-  });
-  net.peer.on('error', () => {
-    setBadge('No se encontró la sala');
-    alert('No se encontró la sala ' + code + '. Revisa el código y que el anfitrión tenga la página abierta.');
-  });
-  renderRoomInfo();
-}
-function leaveRoom(clearSaved = true) {
-  try { if (net.peer) net.peer.destroy(); } catch (e) { /* ya cerrado */ }
-  net.role = 'solo'; net.peer = null; net.conns = new Set(); net.hostConn = null; net.code = null;
-  if (clearSaved) { myIndex = null; localStorage.removeItem(LS_ROOM); }
-  setBadge('');
-  renderRoomInfo();
-}
-function restoreMyIndex() {
-  if (myIndex !== null && state.players[myIndex]) return;
-  try {
-    const saved = JSON.parse(localStorage.getItem(LS_ROOM));
-    if (saved && saved.myName) {
-      const i = state.players.findIndex((p) => p.name === saved.myName);
-      if (i >= 0) myIndex = i;
-    }
-  } catch (e) { /* sin identidad guardada */ }
-}
-function renderRoomInfo() {
-  const info = $('roomInfo'), actions = $('roomActions'), bar = $('roomBar');
-  if (!info) return;
-  if (net.role === 'solo') {
-    info.classList.add('hidden'); actions.classList.add('hidden'); bar.classList.add('hidden');
-    return;
-  }
-  info.classList.remove('hidden'); actions.classList.remove('hidden'); bar.classList.remove('hidden');
-  const link = location.origin + location.pathname + '?sala=' + net.code;
-  const text = net.role === 'host'
-    ? `Código de la sala: <strong style="font-size:26px;letter-spacing:.2em">${esc(net.code)}</strong><br>` +
-      `Teléfonos conectados: ${net.conns.size + 1} (contigo)<br><span style="font-weight:600">${esc(link)}</span>`
-    : `Estás en la sala <strong>${esc(net.code)}</strong>. El anfitrión controla las rondas; tú mueves tus puntos.`;
-  info.innerHTML = text;
-  bar.innerHTML = text;
-  $('setupPanel').classList.toggle('hidden', net.role === 'guest');
-}
-$('btnCreateRoom').addEventListener('click', () => {
-  startGameFromSetup(true);
-  createRoom();
-  renderGame();
-  show('viewGame');
-});
-$('btnJoinRoom').addEventListener('click', () => joinRoom($('joinCode').value));
-$('btnLeaveRoom').addEventListener('click', () => { leaveRoom(); renderSetup(); show('viewSetup'); });
-$('btnCopyLink').addEventListener('click', async () => {
-  const link = location.origin + location.pathname + '?sala=' + net.code;
-  try { await navigator.clipboard.writeText(link); $('btnCopyLink').textContent = '¡Enlace copiado!'; }
-  catch (e) { prompt('Copia el enlace de la sala:', link); }
-  setTimeout(() => { $('btnCopyLink').textContent = 'Copiar enlace de la sala'; }, 2200);
-});
-
-/* ================= Lógica (la aplica el anfitrión o el teléfono único) ================= */
-function applyAction(a, senderId) {
-  if (!state || !a || !a.type) return;
-  const senderIndex = state.players.findIndex((p) => p.ownerId === senderId);
-  switch (a.type) {
-    case 'claim': {
-      const i = Number(a.player);
-      if (!state.players[i]) return;
-      if (state.players[i].ownerId && state.players[i].ownerId !== senderId) return; // ya es de otro teléfono
-      state.players.forEach((p) => { if (p.ownerId === senderId) p.ownerId = null; });
-      state.players[i].ownerId = senderId;
-      break;
-    }
-    case 'addPlayer': {
-      const name = String(a.name || '').trim().slice(0, 24);
-      if (!name || state.players.length >= 12) return;
-      state.players.forEach((p) => { if (p.ownerId === senderId) p.ownerId = null; });
-      state.players.push({name, scores: Array(ROUNDS).fill(0), ownerId: senderId});
-      break;
-    }
-    case 'adjust': {
-      const i = Number(a.player);
-      const delta = Math.trunc(Number(a.delta));
-      if (!state.players[i] || !delta || Math.abs(delta) > 9999) return;
-      // En sala, cada quien mueve solo sus puntos.
-      if (net.role === 'host' && senderId !== 'host' && senderIndex !== i) return;
-      if (net.role === 'host' && senderId === 'host' && myIndex !== null && myIndex !== i) return;
-      state.players[i].scores[state.round] += delta;
-      state.history.push({player: i, round: state.round, delta, by: senderId});
-      break;
-    }
-    case 'undo': {
-      // Deshace el último cambio propio (en local, el último en general).
-      for (let h = state.history.length - 1; h >= 0; h--) {
-        if (net.role === 'host' && state.history[h].by !== senderId) continue;
-        const last = state.history.splice(h, 1)[0];
-        state.players[last.player].scores[last.round] -= last.delta;
-        state.round = last.round;
-        break;
-      }
-      break;
-    }
-    case 'setRound': {
-      if (senderId !== 'host') return;
-      const r = Number(a.round);
-      if (r >= 0 && r < ROUNDS) state.round = r;
-      break;
-    }
-    case 'resetScores': {
-      if (senderId !== 'host') return;
-      state.players.forEach((p) => { p.scores = Array(ROUNDS).fill(0); });
-      state.round = 0; state.history = []; state.finished = false;
-      break;
-    }
-    case 'finish': {
-      if (senderId !== 'host') return;
-      state.finished = true;
-      break;
-    }
-    case 'unfinish': {
-      if (senderId !== 'host') return;
-      state.finished = false;
-      break;
-    }
-  }
-  save();
-  broadcast();
-  if (state.finished) renderFinal();
-  else { renderGame(); if (net.role !== 'solo') show('viewGame'); }
+function totalOf(player) { return player.scores.reduce((a, b) => a + b, 0); }
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-/* ================= Configuración ================= */
+/* ---------- Jugadores ---------- */
 function renderSetup() {
-  const wrap = $('playerInputs');
-  wrap.innerHTML = '';
+  const list = $('setupList');
+  list.innerHTML = '';
   setupNames.forEach((name, i) => {
     const row = document.createElement('div');
-    row.className = 'player-input-row';
-    row.innerHTML = `<span class="star">⭐</span>
-      <input type="text" maxlength="24" placeholder="Jugador ${i + 1}" value="${esc(name)}" aria-label="Nombre del jugador ${i + 1}">
-      <button type="button" class="btn-remove" aria-label="Quitar jugador ${i + 1}">✕</button>`;
+    row.className = 'setup-row';
+    row.innerHTML =
+      '<span class="setup-num">' + (i + 1) + '</span>' +
+      '<input type="text" maxlength="24" placeholder="Nombre del jugador" autocomplete="off" value="' + escapeHtml(name) + '">' +
+      '<button type="button" class="btn btn-remove" aria-label="Quitar jugador" ' +
+      (setupNames.length <= 2 ? 'disabled' : '') + '>✕</button>';
     row.querySelector('input').addEventListener('input', (e) => { setupNames[i] = e.target.value; saveLocal(); });
     row.querySelector('.btn-remove').addEventListener('click', () => {
-      if (setupNames.length <= 2) { alert('La partida necesita al menos 2 jugadores.'); return; }
       setupNames.splice(i, 1);
       saveLocal();
       renderSetup();
     });
-    wrap.appendChild(row);
+    list.appendChild(row);
   });
-  $('btnResume').classList.toggle('hidden', !(state.started && state.players.length >= 2));
+  $('btnAddPlayer').disabled = setupNames.length >= MAX_PLAYERS;
 }
+
 $('btnAddPlayer').addEventListener('click', () => {
-  if (setupNames.length >= 12) { alert('Máximo 12 jugadores.'); return; }
+  if (setupNames.length >= MAX_PLAYERS) return;
   setupNames.push('');
   saveLocal();
   renderSetup();
-  const inputs = $('playerInputs').querySelectorAll('input');
-  inputs[inputs.length - 1].focus();
+  const inputsEls = $('setupList').querySelectorAll('input');
+  inputsEls[inputsEls.length - 1].focus();
 });
-function startGameFromSetup(forRoom) {
-  const names = setupNames.map((n, i) => n.trim() || ('Jugador ' + (i + 1)));
+
+$('btnStart').addEventListener('click', () => {
+  const names = setupNames.map((n) => n.trim()).filter(Boolean);
+  const err = $('setupError');
+  if (names.length < 2) {
+    err.textContent = 'Escribe al menos 2 nombres para empezar.';
+    err.hidden = false;
+    return;
+  }
+  err.hidden = true;
+  setupNames = names;
+  saveLocal();
   const samePlayers = state.players.length === names.length &&
     state.players.every((p, i) => p.name === names[i]);
-  if (state.started && !samePlayers && !forRoom &&
-      !confirm('Cambiaron los jugadores: se empezará una partida nueva y se borrarán los puntos guardados. ¿Seguir?')) return false;
-  if (!samePlayers || !state.started) {
-    state = {
-      players: names.map((name) => ({name, scores: Array(ROUNDS).fill(0), ownerId: null})),
-      round: 0, history: [], started: true, finished: false
-    };
-    myIndex = null;
+  if (!samePlayers) {
+    state = defaultState();
+    state.players = names.map((name) => ({ name, scores: blankScores() }));
   }
+  state.started = true;
+  state.finished = false;
   save();
-  return true;
-}
-$('btnStart').addEventListener('click', () => {
-  if (net.role === 'guest') return;
-  if (!startGameFromSetup(false)) return;
-  broadcast();
   renderGame();
   show('viewGame');
 });
-$('btnResume').addEventListener('click', () => { renderGame(); show('viewGame'); });
 
-/* ================= Partida ================= */
-function currentAmount() {
-  const custom = parseInt($('customAmount').value, 10);
-  if (Number.isFinite(custom) && custom > 0) return Math.min(custom, 9999);
-  return myAmount;
+/* ---------- Partida ---------- */
+function leaderIndex() {
+  let best = -1, bestTotal = -Infinity, tie = false;
+  state.players.forEach((p, i) => {
+    const t = totalOf(p);
+    if (t > bestTotal) { bestTotal = t; best = i; tie = false; }
+    else if (t === bestTotal) { tie = true; }
+  });
+  return tie ? -1 : best;
 }
-function renderAmounts() {
-  $('amountChips').innerHTML = AMOUNTS.map((a) =>
-    `<button type="button" class="amount-chip ${myAmount === a && !$('customAmount').value ? 'selected' : ''}" data-amount="${a}">${a}</button>`).join('');
-  $('amountChips').querySelectorAll('[data-amount]').forEach((b) => b.addEventListener('click', () => {
-    myAmount = Number(b.dataset.amount);
-    saveLocal();
-    $('customAmount').value = '';
-    renderAmounts();
-    renderPlayers();
-  }));
-}
-$('customAmount').addEventListener('input', () => { renderAmounts(); renderPlayers(); });
 
-function renderClaim() {
-  const panel = $('claimPanel');
-  if (net.role === 'solo' || myIndex !== null) { panel.classList.add('hidden'); return; }
-  panel.classList.remove('hidden');
-  const free = state.players.map((p, i) => ({p, i})).filter(({p}) => !p.ownerId);
-  panel.innerHTML = `
-    <h3>¿Quién eres?</h3>
-    <p class="hint">Elige tu nombre para manejar tus puntos desde este teléfono.</p>
-    ${free.map(({p, i}) => `<button type="button" class="btn btn-gold claim-btn" data-claim="${i}">Soy ${esc(p.name)}</button>`).join('')}
-    <div class="join-row">
-      <input id="myName" type="text" maxlength="24" placeholder="O escribe tu nombre" aria-label="Tu nombre">
-      <button id="btnAddMe" class="btn btn-secondary" type="button">Entrar</button>
-    </div>`;
-  panel.querySelectorAll('[data-claim]').forEach((b) => b.addEventListener('click', () => {
-    myIndex = Number(b.dataset.claim);
-    if (net.role === 'host') state.players[myIndex].ownerId = 'host';
-    dispatch({type: 'claim', player: myIndex});
-    saveRoom();
-    renderGame();
-  }));
-  $('btnAddMe').addEventListener('click', () => {
-    const name = $('myName').value.trim();
-    if (!name) { alert('Escribe tu nombre.'); return; }
-    myIndex = state.players.length;
-    dispatch({type: 'addPlayer', name});
-    saveRoom();
+function applyPoints(i) {
+  const inp = inputOf(i);
+  const amount = Number(inp.value);
+  if (!inp.value.trim() || !Number.isFinite(amount) || amount === 0) return;
+  const delta = inp.sign * Math.abs(amount);
+  state.players[i].scores[state.round] += delta;
+  state.history.push({ player: i, round: state.round, delta });
+  inp.value = '';
+  save();
+  renderGame();
+}
+
+function undoPlayer(i) {
+  for (let h = state.history.length - 1; h >= 0; h--) {
+    if (state.history[h].player === i) {
+      const move = state.history.splice(h, 1)[0];
+      state.players[i].scores[move.round] -= move.delta;
+      save();
+      renderGame();
+      return;
+    }
+  }
+}
+
+function editCell(i, r) {
+  const p = state.players[i];
+  const current = p.scores[r];
+  const answer = window.prompt(
+    'Puntos de ' + p.name + ' en la ronda ' + (r + 1) + ':', String(current));
+  if (answer === null) return;
+  const value = Number(answer.trim());
+  if (answer.trim() === '' || !Number.isFinite(value)) return;
+  const delta = value - current;
+  if (delta === 0) return;
+  p.scores[r] = value;
+  state.history.push({ player: i, round: r, delta });
+  save();
+  renderGame();
+}
+
+function renderGame() {
+  $('roundLabel').textContent = 'Ronda ' + (state.round + 1) + ' de ' + ROUNDS;
+  $('roundDots').innerHTML = Array.from({ length: ROUNDS }, (_, r) =>
+    '<span class="dot' + (r === state.round ? ' active' : (r < state.round ? ' done' : '')) + '"></span>').join('');
+  $('btnPrevRound').disabled = state.round === 0;
+  $('btnNextRound').disabled = state.round === ROUNDS - 1;
+  $('btnFinish').textContent = state.round === ROUNDS - 1 ? 'Terminar partida 🏁' : 'Terminar partida antes 🏁';
+
+  const leader = leaderIndex();
+  const list = $('playersList');
+  list.innerHTML = '';
+  state.players.forEach((p, i) => {
+    const inp = inputOf(i);
+    const hasMoves = state.history.some((h) => h.player === i);
+    const card = document.createElement('div');
+    card.className = 'card player-card' + (i === leader ? ' leader' : '');
+    card.innerHTML =
+      '<div class="player-head">' +
+        '<span class="player-name">' + escapeHtml(p.name) + (i === leader ? ' ⭐' : '') + '</span>' +
+        '<span class="player-total">' + totalOf(p) + ' pts</span>' +
+      '</div>' +
+      '<div class="player-round">Esta ronda: <strong>' + p.scores[state.round] + '</strong></div>' +
+      '<div class="entry-row">' +
+        '<div class="sign-toggle" role="group" aria-label="Suma o resta">' +
+          '<button type="button" class="btn btn-sign btn-plus' + (inp.sign === 1 ? ' selected' : '') + '" aria-label="Sumar">+</button>' +
+          '<button type="button" class="btn btn-sign btn-minus' + (inp.sign === -1 ? ' selected' : '') + '" aria-label="Restar">−</button>' +
+        '</div>' +
+        '<input type="number" inputmode="numeric" class="points-input" placeholder="Puntos" value="' + escapeHtml(inp.value) + '">' +
+        '<button type="button" class="btn btn-apply">Registrar</button>' +
+      '</div>' +
+      '<button type="button" class="btn btn-undo" ' + (hasMoves ? '' : 'disabled') + '>↩ Regresar último movimiento</button>';
+
+    const inputEl = card.querySelector('.points-input');
+    inputEl.addEventListener('input', (e) => { inp.value = e.target.value; });
+    inputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPoints(i); });
+    card.querySelector('.btn-plus').addEventListener('click', () => { inp.sign = 1; renderGame(); refocus(i); });
+    card.querySelector('.btn-minus').addEventListener('click', () => { inp.sign = -1; renderGame(); refocus(i); });
+    card.querySelector('.btn-apply').addEventListener('click', () => applyPoints(i));
+    card.querySelector('.btn-undo').addEventListener('click', () => undoPlayer(i));
+    list.appendChild(card);
+  });
+
+  renderTable(leader);
+}
+
+function refocus(i) {
+  const els = document.querySelectorAll('.points-input');
+  if (els[i]) els[i].focus();
+}
+
+function renderTable(leader) {
+  const head = '<tr><th>Jugador</th>' +
+    Array.from({ length: ROUNDS }, (_, r) =>
+      '<th class="' + (r === state.round ? 'current-col' : '') + '">R' + (r + 1) + '</th>').join('') +
+    '<th class="total-col">Total</th></tr>';
+  const rows = state.players.map((p, i) =>
+    '<tr' + (i === leader ? ' class="leader-row"' : '') + '>' +
+    '<td class="name-cell">' + escapeHtml(p.name) + (i === leader ? ' ⭐' : '') + '</td>' +
+    p.scores.map((s, r) =>
+      '<td class="score-cell' + (r === state.round ? ' current-col' : '') + '" data-player="' + i + '" data-round="' + r + '" title="Toca para corregir">' + s + '</td>').join('') +
+    '<td class="total-col">' + totalOf(p) + '</td></tr>').join('');
+  $('scoreTable').innerHTML = head + rows;
+  $('scoreTable').querySelectorAll('.score-cell').forEach((cell) => {
+    cell.addEventListener('click', () => editCell(Number(cell.dataset.player), Number(cell.dataset.round)));
   });
 }
-function canMove(i) {
-  if (net.role === 'solo') return true;
-  return myIndex === i;
-}
-function renderPlayers() {
-  const amount = currentAmount();
-  const best = Math.max(...state.players.map(total));
-  $('playerCards').innerHTML = state.players.map((p, i) => `
-    <div class="player-card ${total(p) === best && best !== 0 ? 'leader' : ''} ${myIndex === i ? 'mine' : ''}">
-      <div class="player-head">
-        <div>
-          <div class="player-name">${esc(p.name)} ${myIndex === i ? '<span class="leader-badge">📱 Tú</span>' : ''} ${total(p) === best && best !== 0 ? '<span class="leader-badge">⭐ Va ganando</span>' : ''}</div>
-          <div class="player-round-points">Esta ronda: ${fmt(p.scores[state.round])} puntos</div>
-        </div>
-        <div class="player-total">${total(p)}</div>
-      </div>
-      <div class="score-btns">
-        <button type="button" class="score-btn minus" data-player="${i}" data-delta="-1" ${canMove(i) ? '' : 'disabled'}>− ${amount}</button>
-        <button type="button" class="score-btn plus" data-player="${i}" data-delta="1" ${canMove(i) ? '' : 'disabled'}>+ ${amount}</button>
-      </div>
-      ${net.role !== 'solo' && !canMove(i) ? `<div class="lock-note">${p.ownerId ? '🔒 Sus puntos los maneja su teléfono' : 'Sin teléfono todavía'}</div>` : ''}
-    </div>`).join('');
-  $('playerCards').querySelectorAll('.score-btn').forEach((b) => b.addEventListener('click', () => {
-    const delta = Number(b.dataset.delta) * currentAmount();
-    if (navigator.vibrate) navigator.vibrate(30);
-    dispatch({type: 'adjust', player: Number(b.dataset.player), delta});
-  }));
-}
-function renderTable() {
-  const head = '<tr><th>Jugador</th>' +
-    Array.from({length: ROUNDS}, (_, r) => `<th class="${r === state.round ? 'current-round' : ''}">R${r + 1}</th>`).join('') +
-    '<th>Total</th></tr>';
-  const rows = state.players.map((p) => '<tr><td>' + esc(p.name) + '</td>' +
-    p.scores.map((s, r) => `<td class="${r === state.round ? 'current-round' : ''}">${s === 0 ? '·' : fmt(s)}</td>`).join('') +
-    `<td class="total">${total(p)}</td></tr>`).join('');
-  $('scoreTable').innerHTML = head + rows;
-}
-function renderGame() {
-  if (!state.players.length) return;
-  $('roundTitle').textContent = `Ronda ${state.round + 1} de ${ROUNDS}`;
-  $('roundDots').innerHTML = Array.from({length: ROUNDS}, (_, r) =>
-    `<span class="round-dot ${r < state.round ? 'done' : ''} ${r === state.round ? 'current' : ''}"></span>`).join('');
-  $('btnPrevRound').disabled = state.round === 0 || !isHostLike();
-  $('btnNextRound').disabled = state.round === ROUNDS - 1 || !isHostLike();
-  $('btnNextRound').textContent = state.round === ROUNDS - 1 ? '⭐' : '→';
-  $('btnUndo').disabled = state.history.length === 0;
-  $('btnFinish').disabled = !isHostLike();
-  $('btnResetScores').disabled = !isHostLike();
-  $('btnEditPlayers').disabled = !isHostLike();
-  renderClaim();
-  renderAmounts();
-  renderPlayers();
-  renderTable();
-  renderRoomInfo();
-}
-$('btnPrevRound').addEventListener('click', () => dispatch({type: 'setRound', round: state.round - 1}));
-$('btnNextRound').addEventListener('click', () => dispatch({type: 'setRound', round: state.round + 1}));
-$('btnUndo').addEventListener('click', () => dispatch({type: 'undo'}));
-$('btnResetScores').addEventListener('click', () => {
-  if (!confirm('¿Reiniciar todos los puntos a cero? Los nombres se quedan guardados.')) return;
-  dispatch({type: 'resetScores'});
+
+$('btnPrevRound').addEventListener('click', () => {
+  if (state.round > 0) { state.round--; save(); renderGame(); }
 });
-function editPlayers() {
-  if (!isHostLike()) return;
+$('btnNextRound').addEventListener('click', () => {
+  if (state.round < ROUNDS - 1) { state.round++; save(); renderGame(); }
+});
+
+$('btnReset').addEventListener('click', () => {
+  if (!window.confirm('¿Reiniciar los puntos de todos? Los nombres se quedan.')) return;
+  state.players.forEach((p) => { p.scores = blankScores(); });
+  state.round = 0;
+  state.history = [];
+  state.finished = false;
+  save();
+  renderGame();
+});
+
+$('btnEditPlayers').addEventListener('click', () => {
   setupNames = state.players.map((p) => p.name);
+  saveLocal();
   renderSetup();
   show('viewSetup');
-}
-$('btnEditPlayers').addEventListener('click', editPlayers);
-$('btnFinalEdit').addEventListener('click', editPlayers);
+});
 
-/* ================= Final ================= */
-function renderFinal() {
+/* ---------- Resultado ---------- */
+function renderFinish() {
   const ranked = state.players
-    .map((p) => ({name: p.name, points: total(p)}))
-    .sort((a, b) => b.points - a.points);
-  const winners = ranked.filter((p) => p.points === ranked[0].points);
+    .map((p) => ({ name: p.name, total: totalOf(p) }))
+    .sort((a, b) => b.total - a.total);
+  const top = ranked[0].total;
+  const winners = ranked.filter((r) => r.total === top);
   $('winnerTitle').textContent = winners.length > 1
     ? '¡Empate entre ' + winners.map((w) => w.name).join(' y ') + '!'
     : '¡Ganó ' + winners[0].name + '!';
   const medals = ['🥇', '🥈', '🥉'];
-  $('podium').innerHTML = ranked.map((p, i) => `
-    <div class="podium-row ${i === 0 ? 'first' : ''}">
-      <span>${medals[i] || '⭐'} ${esc(p.name)}</span>
-      <span class="podium-points">${p.points} pts</span>
-    </div>`).join('');
-  $('btnPlayAgain').disabled = !isHostLike();
-  $('btnFinalEdit').disabled = !isHostLike();
-  show('viewFinal');
+  $('podium').innerHTML = ranked.map((r, i) =>
+    '<div class="podium-row"><span>' + (medals[i] || '⭐') + ' ' + escapeHtml(r.name) + '</span><strong>' + r.total + ' pts</strong></div>'
+  ).join('');
 }
-$('btnFinish').addEventListener('click', () => dispatch({type: 'finish'}));
+
+$('btnFinish').addEventListener('click', () => {
+  state.finished = true;
+  save();
+  renderFinish();
+  show('viewFinish');
+});
 $('btnBackToGame').addEventListener('click', () => {
-  if (isHostLike()) dispatch({type: 'unfinish'});
-  else { renderGame(); show('viewGame'); }
+  state.finished = false;
+  save();
+  renderGame();
+  show('viewGame');
 });
-$('btnPlayAgain').addEventListener('click', () => dispatch({type: 'resetScores'}));
-
-window.addEventListener('beforeunload', () => { save(); saveLocal(); saveRoom(); });
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { save(); saveLocal(); saveRoom(); }
+$('btnPlayAgain').addEventListener('click', () => {
+  state.players.forEach((p) => { p.scores = blankScores(); });
+  state.round = 0;
+  state.history = [];
+  state.finished = false;
+  save();
+  renderGame();
+  show('viewGame');
 });
-
-/* Arranque */
-(function init() {
+$('btnNewPlayers').addEventListener('click', () => {
+  setupNames = state.players.map((p) => p.name);
+  saveLocal();
   renderSetup();
-  const params = new URLSearchParams(location.search);
-  const sala = params.get('sala');
-  if (sala) {
-    show('viewSetup');
-    $('joinCode').value = sala.toUpperCase();
-    joinRoom(sala);
-    return;
-  }
-  // Si había una sala guardada, volver a ella automáticamente al reabrir.
-  try {
-    const savedRoom = JSON.parse(localStorage.getItem(LS_ROOM));
-    if (savedRoom && savedRoom.code && savedRoom.role === 'guest') {
-      if (state.started && state.players.length >= 2) { restoreMyIndex(); renderGame(); show('viewGame'); }
-      joinRoom(savedRoom.code);
-      return;
-    }
-    if (savedRoom && savedRoom.code && savedRoom.role === 'host' && state.started) {
-      restoreMyIndex();
-      createRoom(savedRoom.code);
-      renderGame();
-      show('viewGame');
-      return;
-    }
-  } catch (e) { /* sin sala guardada */ }
-  if (state.started && state.players.length >= 2) { renderGame(); show('viewGame'); }
-})();
+  show('viewSetup');
+});
+
+/* Arranque: recuperar la partida guardada */
+renderSetup();
+if (state.started && state.players.length >= 2) {
+  if (state.finished) { renderFinish(); show('viewFinish'); }
+  else { renderGame(); show('viewGame'); }
+} else {
+  show('viewSetup');
+}
