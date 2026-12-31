@@ -9,12 +9,21 @@ const ROUNDS = 8;
 const AMOUNTS = [1, 5, 10, 20, 50, 100];
 const LS_KEY = 'estrella-partida-v1';
 const LS_ROOM = 'estrella-sala-v1';
+const LS_LOCAL = 'estrella-local-v1'; // preferencias de este teléfono: cantidad, borrador de nombres
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let state = load() || {players: [], round: 0, history: [], started: false, finished: false};
 let setupNames = state.players.length ? state.players.map((p) => p.name) : ['', '', '', ''];
 let myAmount = 10;
+try {
+  const local = JSON.parse(localStorage.getItem(LS_LOCAL));
+  if (local && Number.isFinite(local.myAmount)) myAmount = local.myAmount;
+  if (local && Array.isArray(local.setupNames) && local.setupNames.length >= 2 && !state.players.length) setupNames = local.setupNames;
+} catch (e) { /* sin preferencias guardadas */ }
+function saveLocal() {
+  localStorage.setItem(LS_LOCAL, JSON.stringify({myAmount, setupNames}));
+}
 let myIndex = null; // jugador que soy en modo sala
 
 function load() {
@@ -24,7 +33,7 @@ function load() {
   } catch (e) { /* empezar de cero */ }
   return null;
 }
-function save() { if (net.role !== 'guest') localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
 function show(viewId) {
   ['viewSetup', 'viewGame', 'viewFinal'].forEach((v) => $(v).classList.toggle('hidden', v !== viewId));
   window.scrollTo({top: 0});
@@ -107,6 +116,7 @@ function joinRoom(code) {
     conn.on('data', (data) => {
       if (data && data.type === 'state') {
         state = data.state;
+        save(); // copia local: si cierras la página, recuperas el marcador
         restoreMyIndex();
         if (state && state.started) {
           if (state.finished) renderFinal(); else { renderGame(); show('viewGame'); }
@@ -253,10 +263,11 @@ function renderSetup() {
     row.innerHTML = `<span class="star">⭐</span>
       <input type="text" maxlength="24" placeholder="Jugador ${i + 1}" value="${esc(name)}" aria-label="Nombre del jugador ${i + 1}">
       <button type="button" class="btn-remove" aria-label="Quitar jugador ${i + 1}">✕</button>`;
-    row.querySelector('input').addEventListener('input', (e) => { setupNames[i] = e.target.value; });
+    row.querySelector('input').addEventListener('input', (e) => { setupNames[i] = e.target.value; saveLocal(); });
     row.querySelector('.btn-remove').addEventListener('click', () => {
       if (setupNames.length <= 2) { alert('La partida necesita al menos 2 jugadores.'); return; }
       setupNames.splice(i, 1);
+      saveLocal();
       renderSetup();
     });
     wrap.appendChild(row);
@@ -266,6 +277,7 @@ function renderSetup() {
 $('btnAddPlayer').addEventListener('click', () => {
   if (setupNames.length >= 12) { alert('Máximo 12 jugadores.'); return; }
   setupNames.push('');
+  saveLocal();
   renderSetup();
   const inputs = $('playerInputs').querySelectorAll('input');
   inputs[inputs.length - 1].focus();
@@ -306,6 +318,7 @@ function renderAmounts() {
     `<button type="button" class="amount-chip ${myAmount === a && !$('customAmount').value ? 'selected' : ''}" data-amount="${a}">${a}</button>`).join('');
   $('amountChips').querySelectorAll('[data-amount]').forEach((b) => b.addEventListener('click', () => {
     myAmount = Number(b.dataset.amount);
+    saveLocal();
     $('customAmount').value = '';
     renderAmounts();
     renderPlayers();
@@ -438,6 +451,11 @@ $('btnBackToGame').addEventListener('click', () => {
 });
 $('btnPlayAgain').addEventListener('click', () => dispatch({type: 'resetScores'}));
 
+window.addEventListener('beforeunload', () => { save(); saveLocal(); saveRoom(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { save(); saveLocal(); saveRoom(); }
+});
+
 /* Arranque */
 (function init() {
   renderSetup();
@@ -449,5 +467,21 @@ $('btnPlayAgain').addEventListener('click', () => dispatch({type: 'resetScores'}
     joinRoom(sala);
     return;
   }
+  // Si había una sala guardada, volver a ella automáticamente al reabrir.
+  try {
+    const savedRoom = JSON.parse(localStorage.getItem(LS_ROOM));
+    if (savedRoom && savedRoom.code && savedRoom.role === 'guest') {
+      if (state.started && state.players.length >= 2) { restoreMyIndex(); renderGame(); show('viewGame'); }
+      joinRoom(savedRoom.code);
+      return;
+    }
+    if (savedRoom && savedRoom.code && savedRoom.role === 'host' && state.started) {
+      restoreMyIndex();
+      createRoom(savedRoom.code);
+      renderGame();
+      show('viewGame');
+      return;
+    }
+  } catch (e) { /* sin sala guardada */ }
   if (state.started && state.players.length >= 2) { renderGame(); show('viewGame'); }
 })();
